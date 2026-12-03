@@ -1,0 +1,80 @@
+name: WILSAGI Live Authentication E2E
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wilsagi-live-auth-e2e
+  cancel-in-progress: false
+
+jobs:
+  live-auth-e2e:
+    name: Live Supabase authentication lifecycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SUPABASE_URL: https://mvwflakurihhakdrlteg.supabase.co
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.WILSAGI_SUPABASE_SERVICE_ROLE_KEY }}
+      TEST_PHONE: ${{ format('9{0}', github.run_id) }}
+      TEST_NAME: ${{ format('WILSAGI E2E {0}-{1}', github.run_id, github.run_attempt) }}
+      TEST_PASSWORD: ${{ format('WilsagiE2E-{0}-{1}-Secure!', github.run_id, github.run_attempt) }}
+      BASE_URL: http://127.0.0.1:4173
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Require cleanup credential before creating test data
+        shell: bash
+        run: |
+          if [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::error::Add repository Actions secret WILSAGI_SUPABASE_SERVICE_ROLE_KEY before running live E2E. No test account was created."
+            exit 1
+          fi
+          if ! [[ "$TEST_PHONE" =~ ^[0-9]{8,15}$ ]]; then
+            echo "::error::Generated test phone is outside the accepted 8-15 digit range."
+            exit 1
+          fi
+
+      - name: Install app dependencies and run unit tests
+        run: |
+          npm install
+          npm run check
+          npm test
+          npm run build
+
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Start static application
+        run: |
+          npx --yes http-server ./static -p 4173 -s -c-1 > /tmp/wilsagi-static-server.log 2>&1 &
+          echo $! > /tmp/wilsagi-static-server.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent "$BASE_URL/" > /dev/null; then
+              echo "Static application is ready."
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/wilsagi-static-server.log
+          exit 1
+
+      - name: Run live authentication browser E2E
+        run: node tests/live-auth.e2e.mjs
+
+      - name: Stop static application
+        if: always()
+        run: |
+          if [ -f /tmp/wilsagi-static-server.pid ]; then
+            kill "$(cat /tmp/wilsagi-static-server.pid)" || true
+          fi

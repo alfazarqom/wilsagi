@@ -1,0 +1,15 @@
+{
+  "name": "wilsagi-static",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tailwindcss -i ./static/css/input.css -o ./static/assets/app.css --minify",
+    "check": "node --check static/js/app.js && node --check static/js/config/api.js && node --check static/js/services/http.js && node --check static/js/services/auth.service.js && node --check static/js/services/giveaway.service.js && node --check static/js/services/history.service.js && node --check static/js/store/session.js && node --check static/js/pages/auth.page.js && node --check static/js/utils/format.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.1.0",
+    "tailwindcss": "^4.1.0"
+  }
+}
