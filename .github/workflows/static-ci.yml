@@ -22,13 +22,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install dependencies
         run: npm install
 
       - name: Check JavaScript syntax
         run: npm run check
+
+      - name: Run session tests
+        run: npm test
 
       - name: Build Tailwind CSS
         run: npm run build
