@@ -138,6 +138,8 @@ export default function App() {
       user: result.user
     };
     localStorage.setItem(SESSION_KEY, JSON.stringify(next));
+    setEntries([]);
+    setHistoryError("");
     setSession(next);
     setPassword("");
     setAuthError("");
@@ -145,6 +147,8 @@ export default function App() {
   }, []);
   const logout = useCallback(() => {
     localStorage.removeItem(SESSION_KEY);
+    setEntries([]);
+    setHistoryError("");
     setSession(null);
     setPage("home");
     setStep("phoneStep");
