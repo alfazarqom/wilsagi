@@ -1,0 +1,39 @@
+name: Static application CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - refactor/static-vanilla-foundation
+
+permissions:
+  contents: read
+
+jobs:
+  validate-static:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Check JavaScript syntax
+        run: npm run check
+
+      - name: Build Tailwind CSS
+        run: npm run build
+
+      - name: Verify static entry and compiled stylesheet
+        run: |
+          test -s static/index.html
+          test -s static/assets/app.css
