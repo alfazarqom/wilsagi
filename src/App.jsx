@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 const BASE = "https://mvwflakurihhakdrlteg.supabase.co/functions/v1";
 const AUTH_URL = BASE + "/wilsagi-auth";
 const GIVEAWAYS_URL = BASE + "/wisalgi-get-giveaways";
+const ACTIONS_URL = BASE + "/wilsagi-giveaway-actions";
 const SESSION_KEY = "wilsagi_auth";
 const h = React.createElement;
 
@@ -11,7 +12,12 @@ async function responseJson(response) {
   let data;
   try { data = raw ? JSON.parse(raw) : null; }
   catch { throw new Error("Respons server tidak valid."); }
-  if (!response.ok) throw new Error(data && data.error ? data.error : "Request gagal (" + response.status + ").");
+  if (!response.ok) {
+    const error = new Error(data && data.error ? data.error : "Request gagal (" + response.status + ").");
+    error.code = data && data.code ? data.code : null;
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 async function authRequest(payload, token) {
@@ -25,6 +31,13 @@ async function loadGiveaways() {
   const data = await responseJson(await fetch(GIVEAWAYS_URL, { headers: { Accept: "application/json" } }));
   if (!Array.isArray(data)) throw new Error("Format data giveaway tidak sesuai.");
   return data;
+}
+async function giveawayAction(payload, token) {
+  return responseJson(await fetch(ACTIONS_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: JSON.stringify(payload)
+  }));
 }
 function money(value) {
   return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(Number(value) || 0);
@@ -80,6 +93,10 @@ export default function App() {
   const [authError, setAuthError] = useState("");
   const [page, setPage] = useState("home");
   const [giveaways, setGiveaways] = useState([]);
+  const [entries, setEntries] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [joining, setJoining] = useState(false);
   const [loading, setLoading] = useState(false);
   const [dataError, setDataError] = useState("");
   const [query, setQuery] = useState("");
@@ -99,6 +116,20 @@ export default function App() {
     catch (error) { setDataError(error.message || "Gagal memuat giveaway."); }
     finally { setLoading(false); }
   }, []);
+  const refreshEntries = useCallback(async () => {
+    if (!session?.access_token) return;
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const result = await giveawayAction({ action: "my_entries" }, session.access_token);
+      if (!result.success || !Array.isArray(result.entries)) throw new Error("Format riwayat giveaway tidak sesuai.");
+      setEntries(result.entries);
+    } catch (error) {
+      setHistoryError(error.message || "Gagal memuat riwayat giveaway.");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [session?.access_token]);
   const saveSession = useCallback((result) => {
     const next = {
       access_token: result.access_token,
@@ -145,7 +176,40 @@ export default function App() {
     })();
     return () => { alive = false; };
   }, []);
-  useEffect(() => { if (session) refreshGiveaways(); }, [session, refreshGiveaways]);
+  useEffect(() => {
+    if (session) {
+      refreshGiveaways();
+      refreshEntries();
+    }
+  }, [session, refreshGiveaways, refreshEntries]);
+  useEffect(() => {
+    if (session && page === "history") refreshEntries();
+  }, [page, session, refreshEntries]);
+
+  const alreadyJoined = selected ? entries.some((entry) => entry.giveaway_id === selected.id) : false;
+  const joinGiveaway = async () => {
+    if (!selected || !session?.access_token || joining) return;
+    setJoining(true);
+    try {
+      const result = await giveawayAction({ action: "join", giveaway_id: selected.id }, session.access_token);
+      if (!result.success) throw new Error(result.error || "Gagal mengikuti giveaway.");
+      if (typeof result.total_participants === "number") {
+        setGiveaways((current) => current.map((item) => item.id === selected.id ? { ...item, total_participants: result.total_participants } : item));
+        setSelected((current) => current && current.id === selected.id ? { ...current, total_participants: result.total_participants } : current);
+      }
+      await Promise.all([refreshEntries(), refreshGiveaways()]);
+      notify("Berhasil mengikuti giveaway.");
+    } catch (error) {
+      if (error.code === "ALREADY_JOINED") {
+        await refreshEntries();
+        notify("Kamu sudah mengikuti giveaway ini.");
+      } else {
+        notify(error.message || "Partisipasi gagal diproses.");
+      }
+    } finally {
+      setJoining(false);
+    }
+  };
 
   const filtered = useMemo(() => giveaways.filter((item) => {
     const haystack = (String(item.title || "") + " " + String(item.description || "")).toLowerCase();
@@ -248,12 +312,25 @@ export default function App() {
         h("div", null, h("small", null, "Berakhir"), h("b", null, dateLabel(selected.end_date)))
       ),
       h("section", { className: "info-panel" }, h("b", null, "Informasi hadiah"), h("p", null, selected.prize_name || "Hadiah giveaway"), h("div", { className: "date-row" }, h("span", null, "Mulai"), h("b", null, dateLabel(selected.start_date))), h("div", { className: "date-row" }, h("span", null, "Berakhir"), h("b", null, dateLabel(selected.end_date)))),
-      h("div", { className: "notice-box" }, h("b", null, "Partisipasi belum tersedia"), h("p", null, "Endpoint partisipasi untuk data WILSAGI belum tersedia. Tidak ada peserta yang ditambahkan secara simulasi."))
+      alreadyJoined
+        ? h("div", { className: "notice-box success-notice" }, h("b", null, "Kamu sudah mengikuti giveaway ini"), h("p", null, "Partisipasimu sudah tercatat di server."))
+        : selected.status === "active"
+          ? h("button", { className: "btn primary full join-button", onClick: joinGiveaway, disabled: joining }, joining ? "Memproses partisipasi..." : "Ikuti Giveaway")
+          : h("div", { className: "notice-box" }, h("b", null, "Pendaftaran belum dibuka"), h("p", null, "Giveaway ini belum menerima partisipasi."))
     );
   } else if (page === "history") {
     content = h(React.Fragment, null,
       h("div", { className: "page-intro" }, h("div", { className: "eyebrow" }, "AKTIVITAS AKUN"), h("h1", null, "Riwayat Giveaway"), h("p", { className: "muted" }, "Daftar giveaway yang pernah kamu ikuti.")),
-      h(StateBox, { title: "Riwayat belum tersedia", message: "Endpoint riwayat partisipasi untuk data WILSAGI belum tersedia. Riwayat akan muncul setelah backend diaktifkan.", icon: "◷" })
+      historyLoading ? h(StateBox, { title: "Memuat riwayat...", message: "Mengambil data partisipasi dari server.", icon: "◌" }) :
+      historyError ? h(StateBox, { title: "Riwayat gagal dimuat", message: historyError, retry: refreshEntries, icon: "!" }) :
+      entries.length ? h("div", { className: "giveaway-list" }, entries.map((entry) => {
+        const item = entry.giveaway || { id: entry.giveaway_id, title: "Giveaway tidak tersedia", status: "unknown", total_participants: 0 };
+        return h("div", { className: "history-item", key: entry.id },
+          h(GiveawayCard, { item: item, onClick: () => openDetail(item) }),
+          h("small", { className: "history-date" }, "Diikuti pada " + dateLabel(entry.created_at))
+        );
+      })) :
+      h(StateBox, { title: "Belum ada riwayat", message: "Giveaway yang kamu ikuti akan tercatat di halaman ini.", icon: "◷" })
     );
   } else if (page === "profile") {
     content = h(React.Fragment, null,
